@@ -1,0 +1,54 @@
+name: Sync DX catalog entities
+
+on:
+  schedule:
+    # Daily at 03:00 UTC. Scheduled runs create/update and mark orphans; they never delete.
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Log planned changes without calling catalog write APIs"
+        type: boolean
+        default: false
+      delete_orphans:
+        description: "Delete entities marked orphaned past the grace window (guarded)"
+        type: boolean
+        default: false
+      force_delete:
+        description: "Bypass the threshold and sync-health guards (use with care)"
+        type: boolean
+        default: false
+
+concurrency:
+  group: dx-catalog-entity-sync
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - name: Run sync
+        env:
+          DX_API_TOKEN: ${{ secrets.DX_API_TOKEN }}
+          DX_API_BASE_URL: ${{ vars.DX_API_BASE_URL || 'https://api.getdx.com' }}
+          DX_ENTITY_TYPE: ${{ vars.DX_ENTITY_TYPE || 'idea' }}
+          DRY_RUN: ${{ inputs.dry_run == true && 'true' || 'false' }}
+          DELETE_ORPHANS: ${{ inputs.delete_orphans == true && 'true' || 'false' }}
+          FORCE_DELETE: ${{ inputs.force_delete == true && 'true' || 'false' }}
+          ORPHAN_GRACE_DAYS: ${{ vars.ORPHAN_GRACE_DAYS || '3' }}
+          ORPHAN_DELETE_MAX_PERCENT: ${{ vars.ORPHAN_DELETE_MAX_PERCENT || '10' }}
+          ORPHAN_DELETE_MAX_COUNT: ${{ vars.ORPHAN_DELETE_MAX_COUNT || '25' }}
+        run: npm run sync
