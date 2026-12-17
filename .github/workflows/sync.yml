@@ -2,8 +2,8 @@ name: Sync DX catalog entities
 
 on:
   schedule:
-    # Daily at 03:00 UTC. Scheduled runs create/update and mark orphans; they never delete.
-    - cron: "0 3 * * *"
+    # Daily at 16:00 UTC (08:00 PT during PST). Scheduled runs create/update and mark orphans; they never delete.
+    - cron: "0 16 * * *"
   workflow_dispatch:
     inputs:
       dry_run:
