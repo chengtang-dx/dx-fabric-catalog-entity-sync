@@ -3,7 +3,7 @@
 Scheduled GitHub Actions job that creates and updates DX Software Catalog entities from a
 Data Cloud SQL query. Workaround until DX ships SQL-based entity creation natively.
 
-Flow, once a day at 18:00 UTC:
+Flow, once a day at 18:17 UTC:
 
 1. Run `sql/ideas.sql` via `studio.queryRuns.execute` / `info` / `results`.
 2. Map each row to an entity payload (`src/mapping.js`). Every entity gets the sync-owned

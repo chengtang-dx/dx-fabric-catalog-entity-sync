@@ -2,8 +2,11 @@ name: Sync DX catalog entities
 
 on:
   schedule:
-    # Daily at 18:00 UTC (10:00 PT during PST). Scheduled runs create/update and mark orphans; they never delete.
-    - cron: "0 18 * * *"
+    # Daily at 18:17 UTC (10:17 PT during PST). Scheduled runs create/update and mark orphans; they never delete.
+    # Minute is deliberately not :00 -- GitHub delays or drops schedules at the top of the hour under load.
+    - cron: "17 18 * * *"
+    # TEMPORARY: hourly run to prove the schedule trigger fires. Remove once a schedule-event run is confirmed.
+    - cron: "41 * * * *"
   workflow_dispatch:
     inputs:
       dry_run:
