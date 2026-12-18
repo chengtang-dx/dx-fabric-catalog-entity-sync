@@ -1,7 +1,7 @@
 {
   "identifier": "idea",
   "name": "Idea",
-  "description": "Jira Product Discovery ideas. Membership is managed by dx-fabric-catalog-entity-sync; values are computed from Data Cloud.",
+  "description": "Jira Product Discovery ideas. Name is the Jira issue key (identifier is <jira_issues.id>_<source_id>_<jira_instance_id>). Membership is managed by dx-fabric-catalog-entity-sync; values are computed from Data Cloud.",
   "issue_id_sql": "split_part(identifier, '_', 1)::bigint",
   "properties": [
     {
