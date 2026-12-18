@@ -2,27 +2,106 @@
   "identifier": "idea",
   "name": "Idea",
   "description": "Jira Product Discovery ideas. Membership is managed by dx-fabric-catalog-entity-sync; values are computed from Data Cloud.",
-  "icon": "lightbulb",
   "issue_id_sql": "split_part(identifier, '_', 1)::bigint",
   "properties": [
-    { "identifier": "status", "name": "Status", "source": "status" },
-    { "identifier": "assignee", "name": "Assignee", "source": "assignee" },
-    { "identifier": "roadmap", "name": "Roadmap", "source": "field", "fields": ["Roadmap"] },
-    { "identifier": "pm", "name": "PM", "source": "people", "fields": ["PM"] },
-    { "identifier": "target_delivery_date", "name": "Target delivery date", "source": "date", "fields": ["Target delivery date"] },
-    { "identifier": "requirements_ready", "name": "Requirements ready", "source": "checkbox", "fields": ["Requirements ready"] },
-    { "identifier": "linked_issues_count", "name": "Linked issues", "source": "issue_link_count" },
-    { "identifier": "created", "name": "Created", "source": "created_at" },
-    { "identifier": "updated", "name": "Updated", "source": "updated_at" },
-
-    { "identifier": "jira_url", "name": "Jira", "type": "url", "definition": { "call_to_action_type": "icon", "call_to_action": "globe" },
-      "description": "Set by the sync" },
-    { "identifier": "managed_by", "name": "Managed by", "type": "text", "visibility": "hidden",
-      "description": "Set by the catalog entity sync; do not edit" },
-    { "identifier": "sync_status", "name": "Sync status", "type": "select",
-      "definition": { "options": [ { "value": "active", "color": "#4ade80" }, { "value": "orphaned", "color": "#fb923c" } ] },
-      "description": "active = returned by the sync query; orphaned = no longer returned (candidate for manual cleanup)" },
-    { "identifier": "orphaned_since", "name": "Orphaned since", "type": "date", "visibility": "hidden",
-      "description": "Date the sync first stopped seeing this entity" }
+    {
+      "identifier": "status",
+      "name": "Status",
+      "source": "status"
+    },
+    {
+      "identifier": "assignee",
+      "name": "Assignee",
+      "source": "assignee"
+    },
+    {
+      "identifier": "roadmap",
+      "name": "Roadmap",
+      "source": "field",
+      "fields": [
+        "Roadmap"
+      ]
+    },
+    {
+      "identifier": "pm",
+      "name": "PM",
+      "source": "people",
+      "fields": [
+        "PM"
+      ]
+    },
+    {
+      "identifier": "target_delivery_date",
+      "name": "Target delivery date",
+      "source": "date",
+      "fields": [
+        "Target delivery date"
+      ]
+    },
+    {
+      "identifier": "requirements_ready",
+      "name": "Requirements ready",
+      "source": "checkbox",
+      "fields": [
+        "Requirements ready"
+      ]
+    },
+    {
+      "identifier": "linked_issues_count",
+      "name": "Linked issues",
+      "source": "issue_link_count"
+    },
+    {
+      "identifier": "created",
+      "name": "Created",
+      "source": "created_at"
+    },
+    {
+      "identifier": "updated",
+      "name": "Updated",
+      "source": "updated_at"
+    },
+    {
+      "identifier": "jira_url",
+      "name": "Jira",
+      "type": "url",
+      "definition": {
+        "call_to_action_type": "icon",
+        "call_to_action": "globe"
+      },
+      "description": "Set by the sync"
+    },
+    {
+      "identifier": "managed_by",
+      "name": "Managed by",
+      "type": "text",
+      "visibility": "hidden",
+      "description": "Set by the catalog entity sync; do not edit"
+    },
+    {
+      "identifier": "sync_status",
+      "name": "Sync status",
+      "type": "select",
+      "definition": {
+        "options": [
+          {
+            "value": "active",
+            "color": "#4ade80"
+          },
+          {
+            "value": "orphaned",
+            "color": "#fb923c"
+          }
+        ]
+      },
+      "description": "active = returned by the sync query; orphaned = no longer returned (candidate for manual cleanup)"
+    },
+    {
+      "identifier": "orphaned_since",
+      "name": "Orphaned since",
+      "type": "date",
+      "visibility": "hidden",
+      "description": "Date the sync first stopped seeing this entity"
+    }
   ]
 }

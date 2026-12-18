@@ -116,10 +116,11 @@ const entityType = {
   identifier: spec.identifier,
   name: spec.name,
   description: spec.description ?? "",
-  icon: spec.icon ?? "server",
   properties,
   aliases: spec.aliases ?? {},
 };
+// Only send an icon when the spec names one, so an icon picked in the DX UI survives updates.
+if (spec.icon) entityType.icon = spec.icon;
 
 const out = JSON.stringify(entityType, null, 2) + "\n";
 if (process.argv[3]) fs.writeFileSync(process.argv[3], out);
