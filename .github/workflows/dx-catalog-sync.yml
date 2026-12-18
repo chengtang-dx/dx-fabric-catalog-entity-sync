@@ -46,6 +46,10 @@ jobs:
           DX_API_TOKEN: ${{ secrets.DX_API_TOKEN }}
           DX_API_BASE_URL: ${{ vars.DX_API_BASE_URL || 'https://api.getdx.com' }}
           DX_ENTITY_TYPE: ${{ vars.DX_ENTITY_TYPE || 'idea' }}
+          # Optional: the entity-type spec and SQL to use (repo paths). Drift between the spec and DX is
+          # reported in the job summary on every run; see README "Entity type ownership".
+          SPEC_FILE: ${{ vars.SPEC_FILE || '' }}
+          SQL_FILE: ${{ vars.SQL_FILE || 'sql/ideas.sql' }}
           DRY_RUN: ${{ inputs.dry_run == true && 'true' || 'false' }}
           DELETE_ORPHANS: ${{ inputs.delete_orphans == true && 'true' || 'false' }}
           FORCE_DELETE: ${{ inputs.force_delete == true && 'true' || 'false' }}

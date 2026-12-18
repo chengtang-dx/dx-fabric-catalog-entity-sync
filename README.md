@@ -38,7 +38,7 @@ Plus one regular property per extra column the SQL returns, if you choose to pus
 
 Instead of pushing field values through the sync, define them as **computed properties**: each one is a SQL query
 that DX runs hourly against Data Cloud for every entity of the type. They are system properties, so nobody can edit
-them in the UI or via the API, they never drift from Jira, and scorecard checks read them straight from
+their values in the UI or via the API, they never drift from Jira, and scorecard checks read them straight from
 `dx_catalog_entity_properties`. The sync then only creates and orphans entities.
 
 `scripts/entity-type.mjs` manages the entity type from a short spec that names the Jira fields:
@@ -47,17 +47,10 @@ them in the UI or via the API, they never drift from Jira, and scorecard checks 
 cp specs/example-jira-ideas.json specs/my-ideas.json         # edit: identifier, name, fields
 node scripts/entity-type.mjs apply specs/my-ideas.json --dry-run   # show what would change
 node scripts/entity-type.mjs apply specs/my-ideas.json             # create or update the type in DX
+node scripts/entity-type.mjs drift specs/my-ideas.json             # report how DX differs from the spec (read-only)
 node scripts/entity-type.mjs pull  specs/my-ideas.json             # copy UI edits (names, order, ...) back into the spec
 node scripts/entity-type.mjs build specs/my-ideas.json             # just print the full definition
 ```
-
-Who owns what: the **spec** decides which properties exist, their type and their definition (computed SQL, select
-options). The **DX UI** owns presentation: property names, descriptions, visibility, column order, and the type's
-icon and description. `apply` always fetches the live type first and keeps UI edits unless the same field was changed
-in the spec since the last apply. A property deleted in the UI is reported and not recreated (`pull` drops it from the
-spec). Removing a property from the spec deletes it in DX only with `--allow-delete`. The `<spec>.lock.json` written
-next to the spec records what was last applied and is how new-in-spec is told apart from deleted-in-UI; keep it with
-the spec.
 
 Supported sources: `field` (custom field by name), `people` (every name in a user picker), `checkbox`,
 `number`, `date` (plain or `{"start":..}` ranges), `status`, `assignee`, `summary`, `key`, `created_at`,
@@ -66,8 +59,35 @@ Supported sources: `field` (custom field by name), `people` (every name in a use
 of ideas computes in a handful of queries. Computed output types are `string` and `number` (no date, boolean or
 select), so dates arrive as `YYYY-MM-DD` text and checkboxes as `true` / `false` text.
 
-DX cannot change a property's type in place; `apply` leaves such a property untouched and tells you to delete it in
-DX first. Values are recomputed immediately when a computed property is created, then hourly.
+Set `SPEC_FILE` (repo variable or env) so the sync knows the spec; commit the spec and its `<spec>.lock.json`.
+
+### Entity type ownership
+
+Catalog admins may change the entity type in DX after the repo created it, and the sync respects those changes.
+Each property has one owner:
+
+| Owner  | Which properties                                                    | Rules                                                                                                                                       |
+| ------ | ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `sync` | `managed_by`, `sync_status`, `orphaned_since`, and any spec property with a plain `type` (e.g. `jira_url`) | The sync writes their values every run and cannot work without them. Deleting one in DX is an error: every sync run **recreates** it (values already on entities are gone until the next run rewrites them). Change them via the spec. |
+| `code` | Spec properties with a `source` (computed)                           | The repo creates them. After that, renaming, re-describing, hiding, reordering, **editing the SQL**, or **deleting** them in DX is respected; the sync never puts them back. |
+| `ui`   | Properties added in DX that the spec does not know                   | Never touched. The sync writes no values for them, and entity upserts merge, so hand-entered values survive every run.                      |
+
+The spec is **not** rewritten to follow DX. It stays the record of what the repo defined, and every sync run logs the
+difference as a drift report (also in the GitHub Actions job summary): deleted, renamed, SQL edited (with both
+versions), recreated, added in DX, order changed. Use it when you want to turn a UI change into a deliberate code
+change, or run `pull` to adopt presentation and order into the spec.
+
+Internal ids: the Web API has none, but Data Cloud does (`dx_catalog_entity_types.id`, `dx_catalog_properties.id`).
+The lock file records them, so a property deleted and recreated under the same identifier is recognised as not
+the original (and treated as `ui`-owned), and a type whose identifier was renamed in DX is found again and the
+sync carries on under the new identifier with a warning. Data Cloud trails the API by minutes; a property created
+seconds ago may show "not in Data Cloud yet".
+
+`apply` pushes deliberate spec changes. It fetches first and does a three-way merge per field with the lock as the
+base (the spec as of the last apply): a field changed in the spec since then wins, anything else is kept as DX has
+it. Properties in the spec but deleted in DX are skipped (only `sync`-owned ones are recreated). Removing a property
+from the spec deletes it in DX only with `--allow-delete`. DX cannot change a property's type in place; `apply`
+leaves such a property untouched and tells you to delete it in DX first.
 
 To also stop manual edits of the sync-owned fields, mark the entity type **API-only** in Catalog Admin.
 
@@ -114,6 +134,7 @@ DELETE_ORPHANS=true npm run sync   # apply + guarded delete
 | `DX_API_BASE_URL`           | `https://api.getdx.com` | API host                                         |
 | `DX_ENTITY_TYPE`            | `idea`                  | Entity type identifier to create/sync            |
 | `SQL_FILE`                  | `sql/ideas.sql`         | Query to run, relative to repo root              |
+| `SPEC_FILE`                 | unset                   | Entity type spec (repo path); enables the drift report and rename following |
 | `DRY_RUN`                   | `false`                 | Plan only, no writes                             |
 | `SYNC_CONCURRENCY`          | `4`                     | Parallel upserts                                 |
 | `DELETE_ORPHANS`            | `false`                 | Enable the guarded delete phase                  |
@@ -133,6 +154,8 @@ DELETE_ORPHANS=true npm run sync   # apply + guarded delete
   sync uses the API list as the source of truth for what exists.
 - DX returns date property values as `MM/DD/YYYY` even though it accepts ISO dates; the change detector compares
   dates by calendar day so reruns report `unchanged`.
+- `catalog.entities.upsert` merges: properties left out of the payload keep their values; only an explicit `null`
+  clears one. That is what keeps hand-entered values on UI-added properties safe.
 - No runtime dependencies. Requires Node 20+.
 
 ## Status

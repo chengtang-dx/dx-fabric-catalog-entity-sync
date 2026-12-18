@@ -1,26 +1,21 @@
 #!/usr/bin/env node
-// Manage a DX entity type from a small spec, with the field values as computed properties that DX
-// recomputes hourly from Data Cloud. The sync job then only manages entity membership.
+// Manage a DX entity type from a spec. Field values are computed properties that DX recomputes hourly from
+// Data Cloud; the sync job only manages entity membership. Ownership rules: see src/entity-type.js and README.
 //
-//   node scripts/entity-type.mjs build <spec.json> [out.json]   render the full definition (no API calls)
-//   node scripts/entity-type.mjs pull  <spec.json>              fetch the live type and reconcile the spec to it
+//   node scripts/entity-type.mjs build <spec.json> [out.json]      render the API payload (no API calls)
+//   node scripts/entity-type.mjs drift <spec.json> [--repair]      fetch and report how DX differs from the spec
+//                                                                  (--repair recreates deleted sync-owned properties;
+//                                                                  this is what every sync run does)
+//   node scripts/entity-type.mjs pull  <spec.json>                 rewrite the spec's presentation/order to match DX
 //   node scripts/entity-type.mjs apply <spec.json> [--dry-run] [--allow-delete]
-//                                                               fetch the live type, merge, then update (or create)
+//                                                                  push deliberate spec changes; everything edited in
+//                                                                  DX since the last apply is kept
 //
-// Needs DX_API_TOKEN (and DX_API_BASE_URL if not api.getdx.com) for pull/apply.
-//
-// Who owns what:
-//   spec  -> which properties exist, their type, and their definition (computed SQL, select options, ...)
-//   DX UI -> presentation: property names, descriptions, visibility, column order, the type's icon/description
-// `apply` always fetches first. Presentation edited in the UI is kept unless the same field was changed in the
-// spec since the last apply. A property deleted in the UI is not recreated (it is reported; `pull` removes it from
-// the spec). A property removed from the spec is only deleted live with --allow-delete.
-// The lock file next to the spec (<spec>.lock.json) records what was last applied; that is how "new in the spec"
-// is told apart from "deleted in the UI". Keep it with the spec.
+// Needs DX_API_TOKEN (and DX_API_BASE_URL if not api.getdx.com) for everything but build.
 //
 // Spec format: see specs/example-jira-ideas.json. Each property has either
-//   "source": one of the computed sources below (becomes a computed property), or
-//   "type":   a regular DX property type (passed through; set by the sync or by hand).
+//   "source": a computed source (becomes a computed property, code-owned), or
+//   "type":   a regular DX property type (sync-owned: the sync writes its values).
 // Computed sources (all join from the entity identifier to jira_issues.id via issue_id_sql):
 //   field       MAX custom field value, matched by Jira field NAME(s)          -> string
 //   people      every displayName in a user-picker field, comma-joined         -> string
@@ -30,137 +25,46 @@
 //   status, assignee, summary, key, created_at, updated_at, source_url         -> string
 //   issue_link_count                                                           -> number
 //   sql         your own batch SQL ($entity_identifiers, entity_identifier/output columns)
+//
+// Lock file (<spec>.lock.json): the spec as it was at the last apply/pull (the merge base) plus Data Cloud
+// internal ids. Commit it with the spec.
 
 import fs from "node:fs";
 import path from "node:path";
 import { DxClient, stderrLogger } from "../src/dx-client.js";
+import {
+  PRESENTATION, build, requiredProperties, isSyncOwned, lockPathFor, readJson, writeJson, readLock, makeLock,
+  sameDefinition, stable, fetchLive, fetchDataCloudIds, resolveType, sendable, wasRecreated, diffType, formatDiff, ensureSyncOwned,
+} from "../src/entity-type.js";
 
-const PRESENTATION = ["name", "description", "visibility"];
-
-// ---------- build ----------
-
-export function buildProperties(spec) {
-  const issueIdSql = spec.issue_id_sql ?? "split_part(identifier, '_', 1)::bigint";
-  const quote = (s) => `'${String(s).replace(/'/g, "''")}'`;
-  const idsCte = `WITH ids AS (
-  SELECT identifier, ${issueIdSql} AS issue_id
-  FROM unnest(ARRAY[$entity_identifiers]) AS identifier
-)`;
-  const fieldSql = (agg, names) => `${idsCte}
-SELECT ids.identifier AS entity_identifier,
-       ${agg} AS output
-FROM ids
-LEFT JOIN jira_issue_custom_field_values v ON v.issue_id = ids.issue_id
-  AND v.custom_field_id IN (SELECT id FROM jira_custom_fields WHERE name IN (${names.map(quote).join(", ")}))
-GROUP BY ids.identifier`;
-  const issueSql = (expr, join = "") => `${idsCte}
-SELECT ids.identifier AS entity_identifier,
-       ${expr} AS output
-FROM ids
-LEFT JOIN jira_issues i ON i.id = ids.issue_id${join ? `\n${join}` : ""}`;
-
-  const SOURCES = {
-    field: (p) => [fieldSql("MAX(NULLIF(v.value, ''))", p.fields), "string"],
-    people: (p) => [
-      fieldSql(`MAX((SELECT string_agg(m[1], ', ' ORDER BY m[1]) FROM regexp_matches(v.value, 'displayName: "([^"]+)"', 'g') AS m))`, p.fields),
-      "string",
-    ],
-    checkbox: (p) => [fieldSql("MAX(CASE v.value WHEN '1.0' THEN 'true' WHEN '0.0' THEN 'false' END)", p.fields), "string"],
-    number: (p) => [fieldSql(`MAX(CASE WHEN v.value ~ '^-?[0-9]+(\\.[0-9]+)?$' THEN v.value::numeric END)`, p.fields), "number"],
-    date: (p) => [
-      fieldSql(
-        `MAX(CASE WHEN v.value ~ '^\\d{4}-\\d{2}-\\d{2}' THEN substring(v.value FROM '^\\d{4}-\\d{2}-\\d{2}') ELSE substring(v.value FROM '"start":"([0-9-]+)"') END)`,
-        p.fields,
-      ),
-      "string",
-    ],
-    status: () => [issueSql("s.name", "LEFT JOIN jira_statuses s ON s.id = i.status_id"), "string"],
-    assignee: () => [issueSql("u.name", "LEFT JOIN jira_users u ON u.id = i.user_id"), "string"],
-    summary: () => [issueSql("i.summary"), "string"],
-    key: () => [issueSql("i.key"), "string"],
-    created_at: () => [issueSql("i.created_at::date::text"), "string"],
-    updated_at: () => [issueSql("i.updated_at::date::text"), "string"],
-    source_url: () => [issueSql("i.source_url"), "string"],
-    issue_link_count: () => [
-      `${idsCte}
-SELECT ids.identifier AS entity_identifier,
-       COUNT(l.id) AS output
-FROM ids
-LEFT JOIN jira_issue_links l ON l.issue_id = ids.issue_id
-GROUP BY ids.identifier`,
-      "number",
-    ],
-    sql: (p) => [p.sql, p.output_type ?? "string"],
-  };
-
-  return spec.properties.map((p, ordering) => {
-    const base = {
-      identifier: p.identifier,
-      name: p.name ?? p.identifier,
-      description: p.description ?? null,
-      visibility: p.visibility ?? "visible",
-      ordering,
-    };
-    if (p.source) {
-      const build = SOURCES[p.source];
-      if (!build) throw new Error(`${p.identifier}: unknown source "${p.source}"`);
-      if (["field", "people", "checkbox", "number", "date"].includes(p.source) && !p.fields?.length) {
-        throw new Error(`${p.identifier}: source "${p.source}" needs "fields": ["Jira field name", ...]`);
-      }
-      const [sql, output_type] = build(p);
-      return { ...base, type: "computed", definition: { sql, output_type: p.output_type ?? output_type } };
-    }
-    if (!p.type) throw new Error(`${p.identifier}: needs either "source" or "type"`);
-    return { ...base, type: p.type, definition: p.definition ?? {} };
-  });
-}
-
-export function build(spec) {
-  const entityType = { identifier: spec.identifier, name: spec.name, properties: buildProperties(spec), aliases: spec.aliases ?? {} };
-  // Only sent when the spec sets them, so values edited in the DX UI survive updates.
-  if (spec.icon) entityType.icon = spec.icon;
-  if (spec.description) entityType.description = spec.description;
-  return entityType;
-}
-
-// ---------- lock ----------
-
-const lockPath = (specPath) => specPath.replace(/\.json$/, "") + ".lock.json";
-const readJson = (p) => JSON.parse(fs.readFileSync(p, "utf8"));
-const writeJson = (p, v) => fs.writeFileSync(p, JSON.stringify(v, null, 2) + "\n");
-
-function snapshot(entityType) {
-  const props = {};
-  for (const p of entityType.properties) {
-    props[p.identifier] = { type: p.type, name: p.name, description: p.description ?? null, visibility: p.visibility ?? "visible" };
-  }
-  return {
-    entity_type: entityType.identifier,
-    applied_at: new Date().toISOString(),
-    name: entityType.name,
-    description: entityType.description ?? null,
-    icon: entityType.icon ?? null,
-    order: [...entityType.properties].sort((a, b) => a.ordering - b.ordering).map((p) => p.identifier),
-    properties: props,
-  };
-}
-
-// ---------- API ----------
+const log = (s) => console.error(s);
 
 function client() {
   const token = process.env.DX_API_TOKEN;
   if (!token) throw new Error("DX_API_TOKEN is not set");
-  return new DxClient({ token, baseUrl: process.env.DX_API_BASE_URL ?? "https://api.getdx.com", log: stderrLogger });
+  return new DxClient({ token, baseUrl: process.env.DX_API_BASE_URL ?? "https://api.getdx.com", log: { ...stderrLogger, info() {} } });
 }
 
-async function fetchLive(c, identifier) {
-  try {
-    const r = await c.request("GET", "catalog.entityTypes.info", { query: { identifier } });
-    return r.entity_type ?? r;
-  } catch (e) {
-    if (/not_found|invalid_entity_type|404/i.test(String(e.message))) return null;
-    throw e;
-  }
+async function resolveOrFail(c, spec, lock) {
+  const resolved = await resolveType(c, { identifier: spec.identifier, lock, log: stderrLogger });
+  if (resolved.live && resolved.renamedFrom) log(`note: the type is now "${resolved.identifier}" in DX; update "identifier" in the spec`);
+  return resolved;
+}
+
+// ---------- drift ----------
+
+async function drift(specPath, { repair }) {
+  const spec = readJson(specPath);
+  const built = build(spec);
+  const lock = readLock(specPath);
+  const c = client();
+  const { live, identifier } = await resolveOrFail(c, spec, lock);
+  if (!live) throw new Error(`entity type "${spec.identifier}" does not exist in DX; run apply to create it`);
+  const dc = await fetchDataCloudIds(c, { identifier, log: stderrLogger });
+  const report = diffType({ spec, built, lock, live, dc });
+  for (const line of formatDiff(report, { identifier }).lines) log(line);
+  if (repair) await ensureSyncOwned(c, { live, required: requiredProperties(spec), log: stderrLogger, dryRun: false });
+  else if (report.missingSync.length) log(`run with --repair (or let the sync run) to recreate the missing sync-owned propert${report.missingSync.length === 1 ? "y" : "ies"}`);
 }
 
 // ---------- pull ----------
@@ -170,7 +74,7 @@ function propertyToSpecEntry(live, existing) {
   if (live.description) entry.description = live.description;
   if (live.visibility && live.visibility !== "visible") entry.visibility = live.visibility;
   if (existing?.source) {
-    // keep the spec's computed source; only presentation comes from DX
+    // keep the spec's computed source (the record of what the repo defined); only presentation comes from DX
     for (const k of Object.keys(existing)) if (!PRESENTATION.includes(k) && k !== "identifier") entry[k] = existing[k];
     return entry;
   }
@@ -187,26 +91,35 @@ function propertyToSpecEntry(live, existing) {
 
 async function pull(specPath) {
   const spec = readJson(specPath);
-  const live = await fetchLive(client(), spec.identifier);
+  const lock = readLock(specPath);
+  const c = client();
+  const { live, identifier } = await resolveOrFail(c, spec, lock);
   if (!live) throw new Error(`entity type "${spec.identifier}" does not exist in DX; run apply to create it`);
   const specById = new Map(spec.properties.map((p) => [p.identifier, p]));
   const liveSorted = [...live.properties].sort((a, b) => a.ordering - b.ordering);
+  const rendered = new Map(build(spec).properties.map((p) => [p.identifier, p]));
 
   const next = [];
   for (const l of liveSorted) {
     const existing = specById.get(l.identifier);
     next.push(propertyToSpecEntry(l, existing));
-    if (!existing) console.error(`  + ${l.identifier}: exists in DX but not in the spec; added as-is`);
+    if (!existing) log(`  + ${l.identifier}: exists in DX but not in the spec; added as-is`);
+    else if (existing.source && l.type === "computed" && !sameDefinition(l.definition, rendered.get(l.identifier).definition)) {
+      log(`  ~ ${l.identifier}: SQL was edited in DX; the spec keeps its "source" (switch it to "source": "sql" by hand to adopt the DX version)`);
+    }
   }
   for (const s of spec.properties) {
-    if (!live.properties.find((l) => l.identifier === s.identifier)) console.error(`  - ${s.identifier}: deleted in DX; removed from the spec`);
+    if (!live.properties.find((l) => l.identifier === s.identifier)) {
+      log(`  - ${s.identifier}: deleted in DX; removed from the spec${isSyncOwned(s) ? " (sync-owned: the next sync run recreates it)" : ""}`);
+    }
   }
-  const out = { ...spec, name: live.name, description: live.description ?? undefined, icon: live.icon ?? undefined, properties: next, aliases: live.aliases ?? {} };
+  const out = { ...spec, identifier, name: live.name, description: live.description ?? undefined, icon: live.icon ?? undefined, properties: next, aliases: live.aliases ?? {} };
   if (!out.description) delete out.description;
   if (!out.icon) delete out.icon;
   writeJson(specPath, out);
-  writeJson(lockPath(specPath), snapshot(live));
-  console.error(`pulled ${live.properties.length} properties from "${spec.identifier}" into ${specPath}; lock updated`);
+  const dc = await fetchDataCloudIds(c, { identifier, log: stderrLogger });
+  writeJson(lockPathFor(specPath), makeLock({ spec: out, built: build(out), dc, previous: lock }));
+  log(`pulled ${live.properties.length} properties from "${identifier}" into ${path.relative(process.cwd(), specPath)}; lock updated`);
 }
 
 // ---------- apply ----------
@@ -214,40 +127,53 @@ async function pull(specPath) {
 async function apply(specPath, { dryRun, allowDelete }) {
   const spec = readJson(specPath);
   const built = build(spec);
+  const lock = readLock(specPath);
   const c = client();
-  const live = await fetchLive(c, spec.identifier);
-  const lock = fs.existsSync(lockPath(specPath)) ? readJson(lockPath(specPath)) : null;
-  const log = (s) => console.error(s);
+  const { live, identifier } = await resolveOrFail(c, spec, lock);
 
   if (!live) {
     log(`entity type "${spec.identifier}" does not exist; creating with ${built.properties.length} properties`);
     if (dryRun) return;
-    const r = await c.request("POST", "catalog.entityTypes.create", { body: built });
-    writeJson(lockPath(specPath), snapshot(r.entity_type ?? built));
+    await c.request("POST", "catalog.entityTypes.create", { body: built });
+    const dc = await fetchDataCloudIds(c, { identifier: spec.identifier, log: stderrLogger });
+    writeJson(lockPathFor(specPath), makeLock({ spec, built, dc, previous: lock }));
     log("created; lock written");
     return;
   }
 
+  const dc = await fetchDataCloudIds(c, { identifier, log: stderrLogger });
   const liveById = new Map(live.properties.map((p) => [p.identifier, p]));
   const specIds = built.properties.map((p) => p.identifier);
-  const report = { create: [], keep: [], specWins: [], skippedDeletedInUi: [], typeConflict: [], liveOnly: [], delete: [] };
+  const report = { create: [], recreateSync: [], keep: [], specWins: [], skippedDeleted: [], recreatedInDx: [], typeConflict: [], liveOnly: [], delete: [], overwritesUiSql: [] };
   const merged = [];
 
   for (const p of built.properties) {
+    const s = spec.properties.find((x) => x.identifier === p.identifier);
+    const owner = isSyncOwned(s) ? "sync" : "code";
     const l = liveById.get(p.identifier);
     const k = lock?.properties?.[p.identifier];
+    const d = dc?.properties?.[p.identifier];
+
     if (!l) {
-      if (k) { report.skippedDeletedInUi.push(p.identifier); continue; }
-      report.create.push(p.identifier);
+      if (owner === "sync" && k) report.recreateSync.push(p.identifier);
+      else if (k) { report.skippedDeleted.push(p.identifier); continue; }
+      else report.create.push(p.identifier);
       merged.push(p);
+      continue;
+    }
+    if (owner === "code" && wasRecreated(k, d, lock?.applied_at)) {
+      report.recreatedInDx.push(p.identifier);
+      merged.push(sendable(l)); // not the property we created: fully UI-owned now
       continue;
     }
     if (l.type !== p.type) {
       report.typeConflict.push(`${p.identifier} (live ${l.type}, spec ${p.type})`);
-      merged.push(l); // leave untouched; DX cannot change a property's type in place
+      merged.push(sendable(l)); // DX cannot change a property's type in place
       continue;
     }
-    const out = { ...p };
+
+    // Three-way merge per field: base = lock (spec at last apply), ours = spec, theirs = live.
+    const out = { identifier: p.identifier, type: p.type };
     const changed = [];
     for (const f of PRESENTATION) {
       const specVal = p[f] ?? null, liveVal = l[f] ?? null, lockVal = k ? (k[f] ?? null) : null;
@@ -255,14 +181,24 @@ async function apply(specPath, { dryRun, allowDelete }) {
       out[f] = specEdited ? specVal : liveVal;
       if (specEdited && specVal !== liveVal) changed.push(f);
     }
-    if (p.type !== "computed" && !(spec.properties.find((s) => s.identifier === p.identifier)?.definition)) out.definition = l.definition ?? {};
+    if (owner === "sync") {
+      out.definition = p.definition; // the sync owns these outright
+      if (!sameDefinition(l.definition, p.definition)) changed.push("definition");
+    } else {
+      const specEdited = k?.definition ? !sameDefinition(p.definition, k.definition) : false;
+      out.definition = specEdited ? p.definition : l.definition;
+      if (specEdited && !sameDefinition(l.definition, p.definition)) {
+        changed.push("definition");
+        if (k?.definition && !sameDefinition(l.definition, k.definition)) report.overwritesUiSql.push(p.identifier);
+      }
+    }
     merged.push(out);
     (changed.length ? report.specWins : report.keep).push(changed.length ? `${p.identifier} (${changed.join(", ")})` : p.identifier);
   }
   for (const l of live.properties) {
     if (specIds.includes(l.identifier)) continue;
     if (lock?.properties?.[l.identifier]) report.delete.push(l.identifier); // we created it, spec dropped it
-    else { report.liveOnly.push(l.identifier); merged.push(l); } // added by hand in DX; keep
+    else { report.liveOnly.push(l.identifier); merged.push(sendable(l)); } // added in DX; keep
   }
 
   // Ordering: the spec's order wins only if it changed since the last apply; otherwise the live order.
@@ -271,27 +207,37 @@ async function apply(specPath, { dryRun, allowDelete }) {
   const rank = new Map();
   const base = specOrderChanged ? specIds : liveOrder;
   base.forEach((id, i) => rank.set(id, i));
-  const tail = merged.filter((p) => !rank.has(p.identifier)).map((p) => p.identifier);
-  tail.forEach((id, i) => rank.set(id, base.length + i)); // new + live-only go to the end
+  merged.filter((p) => !rank.has(p.identifier)).forEach((p, i) => rank.set(p.identifier, base.length + i)); // new + live-only at the end
   merged.sort((a, b) => rank.get(a.identifier) - rank.get(b.identifier));
   merged.forEach((p, i) => (p.ordering = i));
 
-  const payload = { identifier: spec.identifier, properties: merged, aliases: built.aliases };
+  // Aliases follow the same rule as the other type-level fields: spec wins only if it changed since the last apply.
+  const aliasesEdited = lock ? stable(spec.aliases ?? {}) !== stable(lock.aliases ?? {}) : false;
+  const payload = { identifier, properties: merged, aliases: aliasesEdited ? built.aliases : (live.aliases ?? {}) };
+  if (aliasesEdited && stable(live.aliases ?? {}) !== stable(built.aliases)) report.aliases = true;
   for (const f of ["name", "description", "icon"]) {
     const specVal = spec[f] ?? null;
     if (specVal === null) continue;
     const lockVal = lock ? (lock[f] ?? null) : null;
-    if (!lock || specVal !== lockVal) payload[f] = specVal; // spec edited since last apply
+    if ((lock && specVal !== lockVal) || (live[f] ?? null) === null) payload[f] = specVal; // spec edited since last apply, or unset in DX
   }
 
-  log(`Entity type "${spec.identifier}": ${report.create.length} create, ${report.keep.length} keep (live presentation), ${report.specWins.length} spec-edited, ${report.liveOnly.length} live-only kept, ${report.skippedDeletedInUi.length} deleted-in-UI skipped, ${report.delete.length} to delete${specOrderChanged ? ", order from spec" : ", order from DX"}`);
+  log(
+    `Entity type "${identifier}": ${report.create.length} create, ${report.recreateSync.length} sync-owned recreate, ${report.keep.length} keep, ` +
+      `${report.specWins.length} spec-edited, ${report.liveOnly.length} live-only kept, ${report.skippedDeleted.length} deleted-in-DX skipped, ` +
+      `${report.recreatedInDx.length} recreated-in-DX kept, ${report.delete.length} to delete${specOrderChanged ? ", order from spec" : ", order from DX"}`,
+  );
   for (const id of report.create) log(`  + create ${id}`);
+  for (const id of report.recreateSync) log(`  ! ${id} is sync-owned and was deleted in DX; recreating`);
   for (const s of report.specWins) log(`  ~ ${s}`);
+  for (const id of report.overwritesUiSql) log(`  ! ${id}: the spec SQL changed AND the SQL was edited in DX; the spec version will overwrite the DX edit`);
   for (const id of report.liveOnly) log(`  = keep live-only ${id}`);
-  for (const id of report.skippedDeletedInUi) log(`  ! ${id} was deleted in DX; not recreating (run pull to drop it from the spec)`);
+  for (const id of report.recreatedInDx) log(`  = ${id} was deleted and recreated in DX (different internal id); left exactly as DX has it`);
+  for (const id of report.skippedDeleted) log(`  ! ${id} was deleted in DX; not recreating (remove it from the spec, or run pull)`);
   for (const s of report.typeConflict) log(`  ! type conflict ${s}; left unchanged (delete it in DX, then apply again)`);
   for (const id of report.delete) log(`  - ${id} removed from spec; ${allowDelete ? "WILL DELETE" : "needs --allow-delete"}`);
   for (const f of ["name", "description", "icon"]) if (payload[f] !== undefined) log(`  ~ type ${f} from spec`);
+  if (report.aliases) log(`  ~ type aliases from spec`);
 
   if (report.delete.length && !allowDelete) {
     log("aborting: refusing to delete properties without --allow-delete");
@@ -299,19 +245,16 @@ async function apply(specPath, { dryRun, allowDelete }) {
     return;
   }
   if (dryRun) { log("dry run; nothing written"); return; }
-  const r = await c.request("POST", "catalog.entityTypes.update", { body: payload });
-  const snap = snapshot(r.entity_type ?? { ...live, ...payload });
-  // Keep lock entries for properties deleted in DX but still in the spec, so the next apply
-  // still knows not to recreate them (pull removes them from both spec and lock).
-  for (const id of report.skippedDeletedInUi) snap.properties[id] = lock.properties[id];
-  writeJson(lockPath(specPath), snap);
+  await c.request("POST", "catalog.entityTypes.update", { body: payload });
+  const dcAfter = (await fetchDataCloudIds(c, { identifier, log: stderrLogger })) ?? dc;
+  writeJson(lockPathFor(specPath), makeLock({ spec, built, dc: dcAfter, previous: lock }));
   log("updated; lock written");
 }
 
 // ---------- CLI ----------
 
 const [cmd, specArg, ...rest] = process.argv.slice(2);
-const usage = "usage: node scripts/entity-type.mjs build|pull|apply <spec.json> [out.json] [--dry-run] [--allow-delete]";
+const usage = "usage: node scripts/entity-type.mjs build|drift|pull|apply <spec.json> [out.json] [--dry-run] [--allow-delete] [--repair]";
 if (!cmd || !specArg) { console.error(usage); process.exit(2); }
 const specPath = path.resolve(specArg);
 try {
@@ -319,10 +262,12 @@ try {
     const out = JSON.stringify(build(readJson(specPath)), null, 2) + "\n";
     const target = rest.find((a) => !a.startsWith("--"));
     if (target) fs.writeFileSync(target, out); else process.stdout.write(out);
-  } else if (cmd === "pull") await pull(specPath);
+  } else if (cmd === "drift") await drift(specPath, { repair: rest.includes("--repair") });
+  else if (cmd === "pull") await pull(specPath);
   else if (cmd === "apply") await apply(specPath, { dryRun: rest.includes("--dry-run"), allowDelete: rest.includes("--allow-delete") });
   else { console.error(usage); process.exit(2); }
 } catch (e) {
   console.error(e.message);
+  if (e.body) console.error(JSON.stringify(e.body, null, 2));
   process.exit(1);
 }

@@ -12,7 +12,8 @@
     "sync:dry-run": "DRY_RUN=true node src/index.js",
     "query": "node src/index.js --query-only",
     "entity-type": "node scripts/entity-type.mjs",
-    "check": "node --check src/index.js && node --check src/dx-client.js && node --check src/mapping.js && node --check src/sync.js && node --check scripts/entity-type.mjs"
+    "drift": "node scripts/entity-type.mjs drift",
+    "check": "node --check src/index.js && node --check src/dx-client.js && node --check src/mapping.js && node --check src/sync.js && node --check src/entity-type.js && node --check scripts/entity-type.mjs"
   },
   "license": "UNLICENSED"
 }

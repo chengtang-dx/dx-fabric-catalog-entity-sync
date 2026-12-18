@@ -1,10 +1,14 @@
-import { readFile } from "node:fs/promises";
+import { readFile, appendFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 
 import { DxClient, stderrLogger } from "./dx-client.js";
 import { rowToEntity } from "./mapping.js";
 import { plan, apply, deleteOrphans, todayUtc } from "./sync.js";
+import {
+  build, requiredProperties, readJson, readLock, resolveType, fetchDataCloudIds, diffType, formatDiff, ensureSyncOwned,
+} from "./entity-type.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
@@ -19,10 +23,48 @@ function env(name, fallback) {
 }
 const flag = (name) => env(name, "false").toLowerCase() === "true";
 
+/**
+ * Fetch the entity type before touching entities. Everything a catalog admin changed in DX is respected and
+ * logged as drift against the spec (SPEC_FILE); the only repair is recreating sync-owned properties the sync
+ * cannot work without. Follows a rename of the type via the internal id recorded in the spec's lock file.
+ * Returns the identifier to use for entity calls.
+ */
+async function reconcileEntityType({ client, type, dryRun }) {
+  const specFile = env("SPEC_FILE", "");
+  const specPath = specFile ? path.resolve(ROOT, specFile) : null;
+  if (specFile && !existsSync(specPath)) throw new Error(`SPEC_FILE ${specFile} does not exist`);
+  const spec = specPath ? readJson(specPath) : null;
+  const lock = specPath ? readLock(specPath) : null;
+  if (spec && spec.identifier !== type) {
+    log.warn(`SPEC_FILE identifier "${spec.identifier}" differs from DX_ENTITY_TYPE "${type}"; using the spec's`);
+    type = spec.identifier;
+  }
+
+  const resolved = await resolveType(client, { identifier: type, lock, log });
+  if (!resolved.live) {
+    throw new Error(
+      `entity type "${type}" does not exist in DX` +
+        (spec ? `; create it with: node scripts/entity-type.mjs apply ${path.relative(ROOT, specPath)}` : "; create it in Catalog settings or with scripts/entity-type.mjs"),
+    );
+  }
+  let live = resolved.live;
+  type = resolved.identifier;
+
+  if (spec) {
+    const dc = await fetchDataCloudIds(client, { identifier: type, log });
+    const report = diffType({ spec, built: build(spec), lock, live, dc });
+    const { lines, markdown } = formatDiff(report, { identifier: type });
+    for (const line of lines) log.info(line);
+    if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, markdown);
+  }
+  live = await ensureSyncOwned(client, { live, required: requiredProperties(spec), log, dryRun });
+  return type;
+}
+
 async function main() {
   const queryOnly = process.argv.includes("--query-only");
   const dryRun = flag("DRY_RUN");
-  const type = env("DX_ENTITY_TYPE", "idea");
+  let type = env("DX_ENTITY_TYPE", "idea");
   const concurrency = Number(env("SYNC_CONCURRENCY", "4"));
   const today = todayUtc();
 
@@ -59,6 +101,8 @@ async function main() {
     console.log(JSON.stringify(rows, null, 2));
     return;
   }
+
+  type = await reconcileEntityType({ client, type, dryRun });
 
   const desired = rows.map((row) => rowToEntity(row, { type }));
   const ids = new Set();
