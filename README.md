@@ -17,7 +17,8 @@ Flow, once a day at 18:17 UTC:
 ## Entity identity
 
 - `identifier` = `<jira_issues.id>_<source_id>_<jira_instance_id>`, unique across Jira instances and customers.
-- `name` = Jira issue key, `description` = issue summary, `jira_url` = link back to Jira.
+- `name` = Jira issue key, `jira_url` = link back to Jira. The entity description is left empty; the issue summary
+  is a computed property so it stays current without a sync run.
 - Everything else about an idea is a **computed property** on the entity type (below), so the sync only has to
   manage membership and DX keeps the values current on its own.
 
