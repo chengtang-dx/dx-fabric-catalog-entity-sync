@@ -1,9 +1,21 @@
 {
   "identifier": "idea",
   "name": "Idea",
-  "description": "Jira Product Discovery ideas. Name is the Jira issue key (identifier is <jira_issues.id>_<source_id>_<jira_instance_id>). Membership is managed by dx-fabric-catalog-entity-sync; values are computed from Data Cloud.",
+  "description": "Jira Product Discovery ideas. Name is the Jira issue key (identifier is <jira_issues.id>_<source_id>_<jira_instance_id>). Membership is managed by dx-fabric-catalog-entity-sync; values are computed from Data Cloud. Sync-managed properties are grouped at the end.",
   "issue_id_sql": "split_part(identifier, '_', 1)::bigint",
   "properties": [
+    {
+      "identifier": "summary",
+      "name": "Summary",
+      "description": "Jira issue summary",
+      "source": "summary"
+    },
+    {
+      "identifier": "jira_project_name",
+      "name": "Jira Project Name",
+      "description": "Jira project the idea belongs to",
+      "source": "project_name"
+    },
     {
       "identifier": "status",
       "name": "Status",
@@ -79,6 +91,13 @@
       "description": "Set by the catalog entity sync; do not edit"
     },
     {
+      "identifier": "orphaned_since",
+      "name": "Orphaned since",
+      "type": "date",
+      "visibility": "hidden",
+      "description": "Date the sync first stopped seeing this entity"
+    },
+    {
       "identifier": "sync_status",
       "name": "Sync status",
       "type": "select",
@@ -95,13 +114,6 @@
         ]
       },
       "description": "active = returned by the sync query; orphaned = no longer returned (candidate for manual cleanup)"
-    },
-    {
-      "identifier": "orphaned_since",
-      "name": "Orphaned since",
-      "type": "date",
-      "visibility": "hidden",
-      "description": "Date the sync first stopped seeing this entity"
     }
   ],
   "aliases": {}
