@@ -44,6 +44,18 @@ function daysBetween(from, to) {
  * True if applying `desired` would change `existing`. Only compares fields the SQL
  * mapping actually sets; omitted fields are left untouched by the upsert API.
  */
+// DX accepts ISO dates (YYYY-MM-DD) on write but returns date properties as MM/DD/YYYY,
+// so date-shaped values are compared by calendar day rather than by string.
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+const US_DATE = /^\d{1,2}\/\d{1,2}\/\d{4}$/;
+function isDateLike(value) {
+  return typeof value === "string" && (ISO_DATE.test(value) || US_DATE.test(value));
+}
+function propertyEquals(have, want) {
+  if (isDateLike(have) && isDateLike(want)) return parseDate(have) === parseDate(want);
+  return stableStringify(have) === stableStringify(want);
+}
+
 export function hasChanges(desired, existing) {
   if (!existing) return true;
   if (desired.name !== undefined && desired.name !== (existing.name ?? undefined)) return true;
@@ -65,7 +77,7 @@ export function hasChanges(desired, existing) {
       if (have !== undefined && have !== null) return true;
       continue;
     }
-    if (stableStringify(have) !== stableStringify(want)) return true;
+    if (!propertyEquals(have, want)) return true;
   }
   return false;
 }
