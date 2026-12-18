@@ -5,7 +5,7 @@ on:
     # Daily at 18:17 UTC (10:17 PT during PST). Scheduled runs create/update and mark orphans; they never delete.
     # Minute is deliberately not :00 -- GitHub delays or drops schedules at the top of the hour under load.
     - cron: "17 18 * * *"
-    # TEMPORARY: frequent run to prove the schedule trigger fires. Remove once a schedule-event run is confirmed.
+    # TEMPORARY: frequent run to prove the schedule trigger fires; remove once a schedule-event run is confirmed.
     - cron: "*/10 * * * *"
   workflow_dispatch:
     inputs:
