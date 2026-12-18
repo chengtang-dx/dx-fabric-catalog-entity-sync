@@ -103,5 +103,6 @@
       "visibility": "hidden",
       "description": "Date the sync first stopped seeing this entity"
     }
-  ]
+  ],
+  "aliases": {}
 }

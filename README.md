@@ -59,6 +59,9 @@ Supported sources: `field` (custom field by name), `people` (every name in a use
 of ideas computes in a handful of queries. Computed output types are `string` and `number` (no date, boolean or
 select), so dates arrive as `YYYY-MM-DD` text and checkboxes as `true` / `false` text.
 
+Entity type aliases stay off (`"aliases": {}`) by default. The `jira_project` alias in particular is designed for
+one entity per Jira project and auto-assigns by project key, which does not fit one entity per issue.
+
 Set `SPEC_FILE` (repo variable or env) so the sync knows the spec; commit the spec and its `<spec>.lock.json`.
 
 ### Entity type ownership
