@@ -115,12 +115,12 @@ const properties = spec.properties.map((p, ordering) => {
 const entityType = {
   identifier: spec.identifier,
   name: spec.name,
-  description: spec.description ?? "",
   properties,
   aliases: spec.aliases ?? {},
 };
-// Only send an icon when the spec names one, so an icon picked in the DX UI survives updates.
+// Only send icon/description when the spec sets them, so values edited in the DX UI survive updates.
 if (spec.icon) entityType.icon = spec.icon;
+if (spec.description) entityType.description = spec.description;
 
 const out = JSON.stringify(entityType, null, 2) + "\n";
 if (process.argv[3]) fs.writeFileSync(process.argv[3], out);
