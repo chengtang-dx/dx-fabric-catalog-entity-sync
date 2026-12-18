@@ -300,7 +300,11 @@ async function apply(specPath, { dryRun, allowDelete }) {
   }
   if (dryRun) { log("dry run; nothing written"); return; }
   const r = await c.request("POST", "catalog.entityTypes.update", { body: payload });
-  writeJson(lockPath(specPath), snapshot(r.entity_type ?? { ...live, ...payload }));
+  const snap = snapshot(r.entity_type ?? { ...live, ...payload });
+  // Keep lock entries for properties deleted in DX but still in the spec, so the next apply
+  // still knows not to recreate them (pull removes them from both spec and lock).
+  for (const id of report.skippedDeletedInUi) snap.properties[id] = lock.properties[id];
+  writeJson(lockPath(specPath), snap);
   log("updated; lock written");
 }
 
