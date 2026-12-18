@@ -41,14 +41,23 @@ that DX runs hourly against Data Cloud for every entity of the type. They are sy
 them in the UI or via the API, they never drift from Jira, and scorecard checks read them straight from
 `dx_catalog_entity_properties`. The sync then only creates and orphans entities.
 
-`scripts/build-entity-type.mjs` generates the entity type definition from a short spec that names the Jira fields:
+`scripts/entity-type.mjs` manages the entity type from a short spec that names the Jira fields:
 
 ```bash
-cp specs/example-jira-ideas.json specs/my-ideas.json     # edit: identifier, name, fields
-node scripts/build-entity-type.mjs specs/my-ideas.json > my-ideas.entity-type.json
-dx catalog entityTypes create --from-file my-ideas.entity-type.json          # first time
-dx catalog entityTypes update <identifier> --from-file my-ideas.entity-type.json
+cp specs/example-jira-ideas.json specs/my-ideas.json         # edit: identifier, name, fields
+node scripts/entity-type.mjs apply specs/my-ideas.json --dry-run   # show what would change
+node scripts/entity-type.mjs apply specs/my-ideas.json             # create or update the type in DX
+node scripts/entity-type.mjs pull  specs/my-ideas.json             # copy UI edits (names, order, ...) back into the spec
+node scripts/entity-type.mjs build specs/my-ideas.json             # just print the full definition
 ```
+
+Who owns what: the **spec** decides which properties exist, their type and their definition (computed SQL, select
+options). The **DX UI** owns presentation: property names, descriptions, visibility, column order, and the type's
+icon and description. `apply` always fetches the live type first and keeps UI edits unless the same field was changed
+in the spec since the last apply. A property deleted in the UI is reported and not recreated (`pull` drops it from the
+spec). Removing a property from the spec deletes it in DX only with `--allow-delete`. The `<spec>.lock.json` written
+next to the spec records what was last applied and is how new-in-spec is told apart from deleted-in-UI; keep it with
+the spec.
 
 Supported sources: `field` (custom field by name), `people` (every name in a user picker), `checkbox`,
 `number`, `date` (plain or `{"start":..}` ranges), `status`, `assignee`, `summary`, `key`, `created_at`,
@@ -57,9 +66,8 @@ Supported sources: `field` (custom field by name), `people` (every name in a use
 of ideas computes in a handful of queries. Computed output types are `string` and `number` (no date, boolean or
 select), so dates arrive as `YYYY-MM-DD` text and checkboxes as `true` / `false` text.
 
-DX cannot change a property's type in place. To convert an existing pushed-value property to computed, update the
-type once without it (this drops its values) and then again with the computed definition. Values are recomputed
-immediately on creation, then hourly.
+DX cannot change a property's type in place; `apply` leaves such a property untouched and tells you to delete it in
+DX first. Values are recomputed immediately when a computed property is created, then hourly.
 
 To also stop manual edits of the sync-owned fields, mark the entity type **API-only** in Catalog Admin.
 
