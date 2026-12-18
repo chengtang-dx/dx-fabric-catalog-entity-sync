@@ -1,10 +1,5 @@
 // Diff desired entities (from SQL) against existing catalog entities and apply changes.
-import {
-  isManaged,
-  issueIdFromIdentifier,
-  ORPHANED_SINCE_PROPERTY,
-  SYNC_STATUS_PROPERTY,
-} from "./mapping.js";
+import { isManaged, ORPHANED_SINCE_PROPERTY, SYNC_STATUS_PROPERTY } from "./mapping.js";
 
 function stableStringify(value) {
   if (Array.isArray(value)) return `[${value.map(stableStringify).join(",")}]`;
@@ -118,7 +113,7 @@ async function mapWithConcurrency(items, concurrency, fn) {
   return results;
 }
 
-/** Nightly path: upsert creates/updates and mark newly orphaned entities. Never deletes. */
+/** Upsert creates/updates and mark newly orphaned entities. Deletion is a separate phase (deleteOrphans). */
 export async function apply({ client, plan, type, dryRun, concurrency = 4, today = todayUtc(), log = console }) {
   const tag = dryRun ? "[dry-run]" : "[apply]";
   const errors = [];
@@ -159,10 +154,11 @@ export async function apply({ client, plan, type, dryRun, concurrency = 4, today
 }
 
 /**
- * Manual path (DELETE_ORPHANS=true): delete orphaned entities that have been orphaned for
- * at least `graceDays`, whose Jira issue is confirmed gone, subject to guards.
- *
- * confirmIssues(issueIds) -> Map<issueId, { deleted: boolean }> for ids that still exist in jira_issues.
+ * Delete phase: the SQL result is the source of truth. An entity that is not returned is marked orphaned on the
+ * run it disappears and deleted on a later run once it has been orphaned for at least `graceDays` (default 1,
+ * i.e. the next daily run). Circuit breakers fail the run instead of deleting when the result looks wrong:
+ * stale Jira data (healthy=false) or more deletes than `maxCount` / `maxPercent` of managed entities.
+ * `force` bypasses both breakers for a deliberate manual run.
  */
 export async function deleteOrphans({
   client,
@@ -172,7 +168,6 @@ export async function deleteOrphans({
   maxCount,
   force,
   healthy,
-  confirmIssues,
   dryRun,
   today = todayUtc(),
   log = console,
@@ -186,47 +181,31 @@ export async function deleteOrphans({
     return result;
   }
 
-  if (!healthy && !force) {
-    log.error(`${tag} Jira data looks stale (see sql/health.sql); skipping deletes. Set FORCE_DELETE=true to override.`);
-    return result;
-  }
-
-  // Grace window.
-  const aged = [];
+  // Grace window: only entities already orphaned on an earlier run.
+  const candidates = [];
   for (const e of plan.orphaned) {
     const since = e.properties?.[ORPHANED_SINCE_PROPERTY];
     const age = since ? daysBetween(since, today) : null;
     if (age === null || age < graceDays) {
-      result.skipped.push({ identifier: e.identifier, reason: `orphaned ${age ?? "?"}d < grace ${graceDays}d` });
-    } else aged.push(e);
-  }
-
-  // Confirm against Jira: delete only if the issue is gone or soft-deleted in jira_issues.
-  const candidates = [];
-  const byIssueId = new Map();
-  for (const e of aged) {
-    const issueId = issueIdFromIdentifier(e.identifier);
-    if (!issueId) {
-      result.skipped.push({ identifier: e.identifier, reason: "identifier not in <id>_<source_id>_<instance_id> format" });
-      continue;
-    }
-    byIssueId.set(issueId, e);
-  }
-  const found = byIssueId.size ? await confirmIssues([...byIssueId.keys()]) : new Map();
-  for (const [issueId, e] of byIssueId) {
-    const row = found.get(issueId);
-    if (row && !row.deleted) {
-      result.skipped.push({ identifier: e.identifier, reason: "issue still live in jira_issues (filtered out by SQL)" });
+      result.skipped.push({ identifier: e.identifier, reason: age === null ? `newly orphaned this run; grace ${graceDays}d` : `orphaned ${age}d < grace ${graceDays}d` });
     } else candidates.push(e);
   }
+  if (candidates.length === 0) return result;
 
-  // Threshold guard.
+  // Circuit breakers. These fail the run so the problem is noticed, rather than silently skipping.
+  if (!healthy && !force) {
+    log.error(`${tag} Jira data looks stale (see sql/health.sql); refusing to delete ${candidates.length} entities. Set FORCE_DELETE=true to override.`);
+    errors.push({ action: "delete-guard", identifier: "*", error: new Error("stale Jira data") });
+    for (const e of candidates) result.skipped.push({ identifier: e.identifier, reason: "health guard" });
+    return result;
+  }
   const pct = plan.managedCount ? (100 * candidates.length) / plan.managedCount : 0;
   if (!force && (candidates.length > maxCount || pct > maxPercent)) {
     log.error(
       `${tag} refusing to delete ${candidates.length} entities (${pct.toFixed(1)}% of ${plan.managedCount} managed); ` +
-        `limits are ${maxCount} / ${maxPercent}%. Set FORCE_DELETE=true to override.`,
+        `limits are ${maxCount} / ${maxPercent}%. Check the SQL and the Jira connection, or set FORCE_DELETE=true to override.`,
     );
+    errors.push({ action: "delete-guard", identifier: "*", error: new Error("threshold exceeded") });
     for (const e of candidates) result.skipped.push({ identifier: e.identifier, reason: "threshold guard" });
     return result;
   }

@@ -95,20 +95,26 @@ leaves such a property untouched and tells you to delete it in DX first.
 
 To also stop manual edits of the sync-owned fields, mark the entity type **API-only** in Catalog Admin.
 
-## Deleting orphans (manual)
+## Deleting orphans
 
-Run the workflow manually with **delete_orphans** checked. An orphan is deleted only if all of these hold:
+The SQL result is the source of truth: what it returns is what belongs in the catalog. An entity it stops returning
+is marked `sync_status = orphaned` with `orphaned_since` on that run, and deleted on a later run once it has been
+orphaned for at least `ORPHAN_GRACE_DAYS` (default 1, so normally the next daily run). The one-day grace means a
+transient connector hiccup does not delete and recreate entities. Set `ORPHAN_GRACE_DAYS=0` to delete in the same run.
 
-1. It carries our `managed_by` marker.
-2. `orphaned_since` is at least `ORPHAN_GRACE_DAYS` old (default 3).
-3. `sql/confirm-issues.sql` shows the Jira issue is gone or has `deleted_at` set. Issues that are still live
-   (e.g. moved out of the filtered project) are skipped and only logged.
-4. Jira data is fresh: `sql/health.sql` newest update is within `SYNC_HEALTH_MAX_AGE_DAYS` (default 3).
-   A broken connection skips the whole delete phase.
-5. Candidates are within `ORPHAN_DELETE_MAX_COUNT` (25) and `ORPHAN_DELETE_MAX_PERCENT` (10) of managed entities.
+Deletion is lossless for everything the repo manages: all computed values are recomputed if the idea comes back
+under the same identifier. Hand-entered values on UI-added properties and the entity's scorecard history do not
+come back.
 
-**force_delete** bypasses guards 4 and 5 only. A query returning zero rows aborts the run before any planning.
-To automate deletion later, set `DELETE_ORPHANS=true` on the scheduled job; all guards still apply.
+Circuit breakers **fail the run** instead of deleting when the result looks wrong:
+
+1. The query returned zero rows (aborts before planning anything).
+2. Jira data is stale: `sql/health.sql` newest update is older than `SYNC_HEALTH_MAX_AGE_DAYS` (default 3).
+3. More candidates than `ORPHAN_DELETE_MAX_COUNT` (25) or `ORPHAN_DELETE_MAX_PERCENT` (10) of managed entities,
+   which is what a wrong project key or a dead connection looks like.
+
+Only entities carrying our `managed_by` marker are ever deleted. **force_delete** (manual run) bypasses breakers 2
+and 3 for a deliberate large cleanup. **delete_orphans** unchecked (or `DELETE_ORPHANS=false`) marks without deleting.
 
 ## Setup
 
@@ -125,9 +131,9 @@ cp .env.example .env   # fill in DX_API_TOKEN
 set -a; source .env; set +a   # or: export DX_API_TOKEN="$CLI_<ACCOUNT>"
 
 npm run query          # print the SQL result as JSON, no catalog calls
-npm run sync:dry-run   # show the create/update/orphan plan
-npm run sync           # apply (never deletes)
-DELETE_ORPHANS=true npm run sync   # apply + guarded delete
+npm run sync:dry-run   # show the create/update/orphan/delete plan
+npm run sync           # apply, including guarded deletes of entities orphaned on an earlier run
+DELETE_ORPHANS=false npm run sync  # apply but only mark orphans, never delete
 ```
 
 ## Environment variables
@@ -141,9 +147,9 @@ DELETE_ORPHANS=true npm run sync   # apply + guarded delete
 | `SPEC_FILE`                 | unset                   | Entity type spec (repo path); enables the drift report and rename following |
 | `DRY_RUN`                   | `false`                 | Plan only, no writes                             |
 | `SYNC_CONCURRENCY`          | `4`                     | Parallel upserts                                 |
-| `DELETE_ORPHANS`            | `false`                 | Enable the guarded delete phase                  |
+| `DELETE_ORPHANS`            | `true`                  | Delete orphans past the grace window (guarded); `false` = mark only |
 | `FORCE_DELETE`              | `false`                 | Bypass threshold and health guards               |
-| `ORPHAN_GRACE_DAYS`         | `3`                     | Min days an entity must be orphaned before delete |
+| `ORPHAN_GRACE_DAYS`         | `1`                     | Min days an entity must be orphaned before delete (0 = same run) |
 | `ORPHAN_DELETE_MAX_COUNT`   | `25`                    | Abort deletes above this many candidates         |
 | `ORPHAN_DELETE_MAX_PERCENT` | `10`                    | Abort deletes above this % of managed entities   |
 | `SYNC_HEALTH_MAX_AGE_DAYS`  | `3`                     | Skip deletes if Jira data is older than this     |
@@ -151,7 +157,7 @@ DELETE_ORPHANS=true npm run sync   # apply + guarded delete
 ## Notes
 
 - The workflow can be triggered manually (Actions > Sync DX catalog entities > Run workflow) with dry-run,
-  delete-orphans and force-delete toggles.
+  delete-orphans (default on) and force-delete toggles.
 - JSON query results are capped at 1000 rows by the API. The sync fails rather than treating a truncated result as the full set.
 - `catalog.entities.list` accepts `limit` up to 50.
 - The `dx_catalog_*` tables in Data Cloud trail the catalog API (about 25 minutes for a 671-entity batch), so the
@@ -167,4 +173,4 @@ DELETE_ORPHANS=true npm run sync   # apply + guarded delete
 - Smoke-tested end to end against a test account: full create, idempotent rerun, orphan marking, and the guarded
   manual delete (exercised with a seeded fake entity).
 - Deployed for a first customer with a thin membership query plus 41 computed properties generated from a spec.
-- Deletion stays manual until there is enough run history to trust automating it.
+- Deletion is automatic with a one-run grace and circuit breakers (decided after the first customer deployment).

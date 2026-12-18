@@ -68,10 +68,11 @@ async function main() {
   const concurrency = Number(env("SYNC_CONCURRENCY", "4"));
   const today = todayUtc();
 
-  // Delete path is manual-only (workflow_dispatch). Scheduled runs never delete.
-  const deleteEnabled = flag("DELETE_ORPHANS");
+  // The SQL result is the source of truth: entities it no longer returns are marked orphaned, then deleted on a
+  // later run once past the grace window (default: the next run). DELETE_ORPHANS=false keeps marking only.
+  const deleteEnabled = env("DELETE_ORPHANS", "true").toLowerCase() !== "false";
   const force = flag("FORCE_DELETE");
-  const graceDays = Number(env("ORPHAN_GRACE_DAYS", "3"));
+  const graceDays = Number(env("ORPHAN_GRACE_DAYS", "1"));
   const maxPercent = Number(env("ORPHAN_DELETE_MAX_PERCENT", "10"));
   const maxCount = Number(env("ORPHAN_DELETE_MAX_COUNT", "25"));
   const healthMaxAgeDays = Number(env("SYNC_HEALTH_MAX_AGE_DAYS", "3"));
@@ -129,15 +130,7 @@ async function main() {
     const healthy = ageDays <= healthMaxAgeDays;
     log.info(`Jira data health: newest issue update ${newest?.toISOString() ?? "unknown"} (${ageDays.toFixed(1)}d old, limit ${healthMaxAgeDays}d) -> ${healthy ? "ok" : "STALE"}`);
 
-    const confirmSql = await readFile(path.resolve(ROOT, "sql/confirm-issues.sql"), "utf8");
-    const confirmIssues = async (issueIds) => {
-      const found = await client.queryObjects(confirmSql, { variables: { issue_ids: issueIds } });
-      return new Map(found.map((r) => [String(r.id), { deleted: r.deleted_at !== null && r.deleted_at !== "" }]));
-    };
-
-    const del = await deleteOrphans({
-      client, plan: p, graceDays, maxPercent, maxCount, force, healthy, confirmIssues, dryRun, today, log,
-    });
+    const del = await deleteOrphans({ client, plan: p, graceDays, maxPercent, maxCount, force, healthy, dryRun, today, log });
     log.info(`Delete: ${del.deleted.length} deleted, ${del.skipped.length} skipped`);
     for (const s of del.skipped) log.info(`  skipped ${s.identifier}: ${s.reason}`);
     errors.push(...del.errors);

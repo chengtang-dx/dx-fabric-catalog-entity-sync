@@ -67,12 +67,3 @@ export function rowToEntity(row, { type }) {
 export function isManaged(entity) {
   return entity?.properties?.[MANAGED_BY_PROPERTY] === MANAGED_BY_VALUE;
 }
-
-/**
- * Identifiers are "<jira_issues.id>_<source_id>_<jira_instance_id>" (see sql/ideas.sql).
- * Returns the DX jira_issues.id, or null if the identifier doesn't follow that format.
- */
-export function issueIdFromIdentifier(identifier) {
-  const m = /^(\d+)_\d+_\d+$/.exec(String(identifier));
-  return m ? m[1] : null;
-}

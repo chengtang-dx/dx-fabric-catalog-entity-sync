@@ -8,7 +8,7 @@
 --   any other column   becomes an entity property keyed by column name; "_"-prefixed columns are ignored
 --
 -- identifier = <jira_issues.id>_<source_id>_<jira_instance_id>: unique across Jira instances and
--- customers. src/mapping.js parses the leading id back out for the delete confirmation query.
+-- customers, and stable when an issue moves project (its key changes, its id does not).
 -- name = Jira issue key.
 
 SELECT

@@ -2,7 +2,8 @@ name: Sync DX catalog entities
 
 on:
   schedule:
-    # Daily at 18:17 UTC (10:17 PT during PST). Scheduled runs create/update and mark orphans; they never delete.
+    # Daily at 18:17 UTC (10:17 PT during PST). Each run creates/updates, marks entities the SQL no longer returns
+    # as orphaned, and deletes entities orphaned since an earlier run (guarded; see README "Deleting orphans").
     # Minute is deliberately not :00 -- GitHub delays or drops schedules at the top of the hour under load.
     - cron: "17 18 * * *"
   workflow_dispatch:
@@ -12,9 +13,9 @@ on:
         type: boolean
         default: false
       delete_orphans:
-        description: "Delete entities marked orphaned past the grace window (guarded)"
+        description: "Delete entities orphaned past the grace window (guarded). Uncheck to only mark."
         type: boolean
-        default: false
+        default: true
       force_delete:
         description: "Bypass the threshold and sync-health guards (use with care)"
         type: boolean
@@ -51,9 +52,9 @@ jobs:
           SPEC_FILE: ${{ vars.SPEC_FILE || '' }}
           SQL_FILE: ${{ vars.SQL_FILE || 'sql/ideas.sql' }}
           DRY_RUN: ${{ inputs.dry_run == true && 'true' || 'false' }}
-          DELETE_ORPHANS: ${{ inputs.delete_orphans == true && 'true' || 'false' }}
+          DELETE_ORPHANS: ${{ github.event_name == 'workflow_dispatch' && inputs.delete_orphans == false && 'false' || 'true' }}
           FORCE_DELETE: ${{ inputs.force_delete == true && 'true' || 'false' }}
-          ORPHAN_GRACE_DAYS: ${{ vars.ORPHAN_GRACE_DAYS || '3' }}
+          ORPHAN_GRACE_DAYS: ${{ vars.ORPHAN_GRACE_DAYS || '1' }}
           ORPHAN_DELETE_MAX_PERCENT: ${{ vars.ORPHAN_DELETE_MAX_PERCENT || '10' }}
           ORPHAN_DELETE_MAX_COUNT: ${{ vars.ORPHAN_DELETE_MAX_COUNT || '25' }}
         run: npm run sync
