@@ -17,19 +17,51 @@ Flow, once a day at 18:17 UTC:
 ## Entity identity
 
 - `identifier` = `<jira_issues.id>_<source_id>_<jira_instance_id>`, unique across Jira instances and customers.
-- `name` = Jira issue key. `description` is reserved for the summary if richer entities are wanted later.
+- `name` = Jira issue key, `description` = issue summary, `jira_url` = link back to Jira.
+- Everything else about an idea is a **computed property** on the entity type (below), so the sync only has to
+  manage membership and DX keeps the values current on its own.
 
-## Entity type requirements
+## Entity type
 
-The target entity type needs these properties (identifiers must match):
+The target entity type needs these sync-owned properties (identifiers must match):
 
 | Property         | Type   | Purpose                                              |
 | ---------------- | ------ | ---------------------------------------------------- |
 | `managed_by`     | text   | Marker; set to `dx-fabric-catalog-entity-sync`       |
 | `sync_status`    | select | `active` / `orphaned`                                |
 | `orphaned_since` | date   | First run the idea went missing; cleared if it returns |
+| `jira_url`       | url    | Optional; set from the SQL `jira_url` column         |
 
-Plus one property per extra column the SQL returns.
+Plus one regular property per extra column the SQL returns, if you choose to push values.
+
+### Computed properties (recommended)
+
+Instead of pushing field values through the sync, define them as **computed properties**: each one is a SQL query
+that DX runs hourly against Data Cloud for every entity of the type. They are system properties, so nobody can edit
+them in the UI or via the API, they never drift from Jira, and scorecard checks read them straight from
+`dx_catalog_entity_properties`. The sync then only creates and orphans entities.
+
+`scripts/build-entity-type.mjs` generates the entity type definition from a short spec that names the Jira fields:
+
+```bash
+cp specs/example-jira-ideas.json specs/my-ideas.json     # edit: identifier, name, fields
+node scripts/build-entity-type.mjs specs/my-ideas.json > my-ideas.entity-type.json
+dx catalog entityTypes create --from-file my-ideas.entity-type.json          # first time
+dx catalog entityTypes update <identifier> --from-file my-ideas.entity-type.json
+```
+
+Supported sources: `field` (custom field by name), `people` (every name in a user picker), `checkbox`,
+`number`, `date` (plain or `{"start":..}` ranges), `status`, `assignee`, `summary`, `key`, `created_at`,
+`updated_at`, `source_url`, `issue_link_count`, and `sql` for anything custom. Queries use the batch format
+(`$entity_identifiers`) and join to `jira_issues.id` through the identifier, so an entity type with hundreds
+of ideas computes in a handful of queries. Computed output types are `string` and `number` (no date, boolean or
+select), so dates arrive as `YYYY-MM-DD` text and checkboxes as `true` / `false` text.
+
+DX cannot change a property's type in place. To convert an existing pushed-value property to computed, update the
+type once without it (this drops its values) and then again with the computed definition. Values are recomputed
+immediately on creation, then hourly.
+
+To also stop manual edits of the sync-owned fields, mark the entity type **API-only** in Catalog Admin.
 
 ## Deleting orphans (manual)
 
@@ -89,12 +121,15 @@ DELETE_ORPHANS=true npm run sync   # apply + guarded delete
   delete-orphans and force-delete toggles.
 - JSON query results are capped at 1000 rows by the API. The sync fails rather than treating a truncated result as the full set.
 - `catalog.entities.list` accepts `limit` up to 50.
-- The `dx_catalog_*` tables in Data Cloud lag the catalog API by days for new entities, so the sync uses the API list
-  as the source of truth for what exists.
+- The `dx_catalog_*` tables in Data Cloud trail the catalog API (about 25 minutes for a 671-entity batch), so the
+  sync uses the API list as the source of truth for what exists.
+- DX returns date property values as `MM/DD/YYYY` even though it accepts ISO dates; the change detector compares
+  dates by calendar day so reruns report `unchanged`.
 - No runtime dependencies. Requires Node 20+.
 
 ## Status
 
 - Smoke-tested end to end against a test account: full create, idempotent rerun, orphan marking, and the guarded
   manual delete (exercised with a seeded fake entity).
+- Deployed for a first customer with a thin membership query plus 41 computed properties generated from a spec.
 - Deletion stays manual until there is enough run history to trust automating it.
