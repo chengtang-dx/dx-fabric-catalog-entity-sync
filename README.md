@@ -54,7 +54,7 @@ node scripts/entity-type.mjs build specs/my-ideas.json             # just print 
 
 Supported sources: `field` (custom field by name), `people` (every name in a user picker), `checkbox`,
 `number`, `date` (plain or `{"start":..}` ranges), `status`, `assignee`, `summary`, `key`, `created_at`,
-`updated_at`, `source_url`, `issue_link_count`, and `sql` for anything custom. Queries use the batch format
+`updated_at`, `source_url`, `project_name`, `project_key`, `issue_link_count`, and `sql` for anything custom. Queries use the batch format
 (`$entity_identifiers`) and join to `jira_issues.id` through the identifier, so an entity type with hundreds
 of ideas computes in a handful of queries. Computed output types are `string` and `number` (no date, boolean or
 select), so dates arrive as `YYYY-MM-DD` text and checkboxes as `true` / `false` text.

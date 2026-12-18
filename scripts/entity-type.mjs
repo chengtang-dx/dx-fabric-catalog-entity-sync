@@ -23,6 +23,7 @@
 //   number      numeric custom field                                           -> number
 //   date        date or date-range custom field ({"start":..}) -> YYYY-MM-DD   -> string
 //   status, assignee, summary, key, created_at, updated_at, source_url         -> string
+//   project_name, project_key   (from jira_projects)                           -> string
 //   issue_link_count                                                           -> number
 //   sql         your own batch SQL ($entity_identifiers, entity_identifier/output columns)
 //
@@ -204,10 +205,16 @@ async function apply(specPath, { dryRun, allowDelete }) {
   // Ordering: the spec's order wins only if it changed since the last apply; otherwise the live order.
   const specOrderChanged = !lock || JSON.stringify(lock.order.filter((id) => specIds.includes(id))) !== JSON.stringify(specIds.filter((id) => lock.order.includes(id)));
   const liveOrder = [...live.properties].sort((a, b) => a.ordering - b.ordering).map((p) => p.identifier);
-  const rank = new Map();
-  const base = specOrderChanged ? specIds : liveOrder;
-  base.forEach((id, i) => rank.set(id, i));
-  merged.filter((p) => !rank.has(p.identifier)).forEach((p, i) => rank.set(p.identifier, base.length + i)); // new + live-only at the end
+  const base = specOrderChanged ? [...specIds] : [...liveOrder];
+  for (const p of merged) {
+    if (base.includes(p.identifier)) continue;
+    // New in the spec: slot it right after its predecessor in the spec. Live-only (added in DX): keep at the end.
+    const at = specIds.indexOf(p.identifier);
+    const prev = at > 0 ? specIds.slice(0, at).reverse().find((id) => base.includes(id)) : undefined;
+    if (at === -1) base.push(p.identifier);
+    else base.splice(prev === undefined ? 0 : base.indexOf(prev) + 1, 0, p.identifier);
+  }
+  const rank = new Map(base.map((id, i) => [id, i]));
   merged.sort((a, b) => rank.get(a.identifier) - rank.get(b.identifier));
   merged.forEach((p, i) => (p.ordering = i));
 

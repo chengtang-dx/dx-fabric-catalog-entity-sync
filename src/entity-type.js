@@ -80,6 +80,8 @@ LEFT JOIN jira_issues i ON i.id = ids.issue_id${join ? `\n${join}` : ""}`;
     created_at: () => [issueSql("i.created_at::date::text"), "string"],
     updated_at: () => [issueSql("i.updated_at::date::text"), "string"],
     source_url: () => [issueSql("i.source_url"), "string"],
+    project_name: () => [issueSql("p.name", "LEFT JOIN jira_projects p ON p.id = i.project_id"), "string"],
+    project_key: () => [issueSql("p.key", "LEFT JOIN jira_projects p ON p.id = i.project_id"), "string"],
     issue_link_count: () => [
       `${idsCte}
 SELECT ids.identifier AS entity_identifier,
