@@ -1,0 +1,84 @@
+{
+  "identifier": "idea",
+  "name": "Idea",
+  "description": "Example spec for an \"idea\" entity type (pairs with examples/idea.sql). Copy both files to specs/<type>.json and sql/<type>.sql, set \"identifier\" to <type>, then run scripts/entity-type.mjs apply. Jira Product Discovery ideas. Name is the Jira issue key (identifier is <jira_issues.id>_<source_id>_<jira_instance_id>). Membership is managed by dx-fabric-catalog-entity-sync; values are computed from Data Cloud.",
+  "issue_id_sql": "split_part(identifier, '_', 1)::bigint",
+  "properties": [
+    {
+      "identifier": "summary",
+      "name": "Summary",
+      "description": "Jira issue summary",
+      "source": "summary"
+    },
+    {
+      "identifier": "jira_project_name",
+      "name": "Jira Project Name",
+      "description": "Jira project the idea belongs to",
+      "source": "project_name"
+    },
+    {
+      "identifier": "status",
+      "name": "Status",
+      "source": "status"
+    },
+    {
+      "identifier": "assignee",
+      "name": "Assignee",
+      "source": "assignee"
+    },
+    {
+      "identifier": "roadmap",
+      "name": "Roadmap",
+      "source": "field",
+      "fields": [
+        "Roadmap"
+      ]
+    },
+    {
+      "identifier": "pm",
+      "name": "PM",
+      "source": "people",
+      "fields": [
+        "PM"
+      ]
+    },
+    {
+      "identifier": "target_delivery_date",
+      "name": "Target delivery date",
+      "source": "date",
+      "fields": [
+        "Target delivery date"
+      ]
+    },
+    {
+      "identifier": "requirements_ready",
+      "name": "Requirements ready",
+      "source": "checkbox",
+      "fields": [
+        "Requirements ready"
+      ]
+    },
+    {
+      "identifier": "linked_issues_count",
+      "name": "Linked issues",
+      "source": "issue_link_count"
+    },
+    {
+      "identifier": "created",
+      "name": "Created",
+      "source": "created_at"
+    },
+    {
+      "identifier": "updated",
+      "name": "Updated",
+      "source": "updated_at"
+    },
+    {
+      "identifier": "jira_url",
+      "name": "Jira",
+      "description": "Link back to the Jira issue (jira_issues.source_url)",
+      "source": "source_url"
+    }
+  ],
+  "aliases": {}
+}

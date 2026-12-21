@@ -1,0 +1,17 @@
+{
+  "name": "dx-fabric-catalog-entity-sync",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Scheduled sync of DX catalog entities from a Data Cloud SQL query (workaround until SQL-based entity creation ships).",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "sync": "node src/index.js",
+    "sync:dry-run": "DRY_RUN=true node src/index.js",
+    "entity-type": "node scripts/entity-type.mjs",
+    "check": "node --check src/index.js && node --check src/dx-client.js && node --check src/mapping.js && node --check src/sync.js && node --check src/entity-type.js && node --check scripts/entity-type.mjs"
+  },
+  "license": "UNLICENSED"
+}

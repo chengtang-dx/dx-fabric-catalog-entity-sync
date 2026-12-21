@@ -1,0 +1,351 @@
+{
+  "identifier": "jpd-idea",
+  "name": "JPD Idea",
+  "description": "Jira Product Discovery ideas. Entity membership is managed by dx-fabric-catalog-entity-sync; values are computed hourly from Data Cloud and cannot be edited. Properties defined in the repo are enforced; properties added here in DX are kept.\n\n- Only Jira issues from Jira Project LTK 2026 Roadmap (LTK26) \n  - https://rewardstyle.atlassian.net/browse/LTK26\n  - To expand to other Jira Projects please make changes to dx-fabric-catalog-entity-sync\n- Name = <jira_issues.key>\n- Identifier = <jira_issues.id>_<source_id>_<jira_instance_id>",
+  "issue_id_sql": "split_part(identifier, '_', 1)::bigint",
+  "properties": [
+    {
+      "identifier": "summary",
+      "name": "Summary",
+      "description": "Jira issue summary (jira_issues.summary)",
+      "source": "summary"
+    },
+    {
+      "identifier": "jira_project_name",
+      "name": "Jira Project Name",
+      "description": "Jira project the idea belongs to (jira_projects.name)",
+      "source": "project_name"
+    },
+    {
+      "identifier": "created",
+      "name": "Created",
+      "source": "created_at"
+    },
+    {
+      "identifier": "updated",
+      "name": "Updated",
+      "source": "updated_at"
+    },
+    {
+      "identifier": "jira_url",
+      "name": "Source URL",
+      "description": "Link back to the Jira issue (jira_issues.source_url)",
+      "source": "source_url"
+    },
+    {
+      "identifier": "status",
+      "name": "Status",
+      "description": "Jira workflow status",
+      "source": "status"
+    },
+    {
+      "identifier": "roadmap",
+      "name": "Roadmap",
+      "source": "field",
+      "fields": [
+        "Roadmap"
+      ]
+    },
+    {
+      "identifier": "ltk_theme",
+      "name": "LTK Theme",
+      "source": "field",
+      "fields": [
+        "LTK Theme"
+      ]
+    },
+    {
+      "identifier": "idea_short_description",
+      "name": "Idea short description",
+      "description": "JPD 'Idea short description' (stand-in for Description)",
+      "source": "field",
+      "fields": [
+        "Idea short description",
+        "Short description"
+      ]
+    },
+    {
+      "identifier": "strategic_theme",
+      "name": "Strategic theme",
+      "source": "field",
+      "fields": [
+        "Strategic theme"
+      ]
+    },
+    {
+      "identifier": "idea_category",
+      "name": "Idea category",
+      "source": "field",
+      "fields": [
+        "Idea category"
+      ]
+    },
+    {
+      "identifier": "customer_segments",
+      "name": "Customer segments",
+      "source": "field",
+      "fields": [
+        "Customer segments"
+      ]
+    },
+    {
+      "identifier": "assignee",
+      "name": "Assignee",
+      "source": "assignee"
+    },
+    {
+      "identifier": "pm",
+      "name": "PM",
+      "source": "people",
+      "fields": [
+        "PM"
+      ]
+    },
+    {
+      "identifier": "priority_tier",
+      "name": "Priority tier",
+      "source": "field",
+      "fields": [
+        "Priority tier"
+      ]
+    },
+    {
+      "identifier": "product_area",
+      "name": "Product area",
+      "source": "field",
+      "fields": [
+        "Product area"
+      ]
+    },
+    {
+      "identifier": "primary_output_metric",
+      "name": "Primary output metric",
+      "source": "field",
+      "fields": [
+        "Primary output metric"
+      ]
+    },
+    {
+      "identifier": "ltk_outcome_metric",
+      "name": "LTK outcome metric",
+      "source": "field",
+      "fields": [
+        "LTK outcome metric"
+      ]
+    },
+    {
+      "identifier": "key_signals",
+      "name": "Key signals",
+      "source": "field",
+      "fields": [
+        "Key signals"
+      ]
+    },
+    {
+      "identifier": "em",
+      "name": "EM",
+      "source": "people",
+      "fields": [
+        "EM"
+      ]
+    },
+    {
+      "identifier": "designer",
+      "name": "Designer",
+      "source": "people",
+      "fields": [
+        "Designer"
+      ]
+    },
+    {
+      "identifier": "uber_tech_lead",
+      "name": "Uber tech lead",
+      "source": "people",
+      "fields": [
+        "Uber tech lead"
+      ]
+    },
+    {
+      "identifier": "tech_leads",
+      "name": "Tech leads",
+      "source": "people",
+      "fields": [
+        "Tech leads",
+        "Tech lead"
+      ]
+    },
+    {
+      "identifier": "data_analyst",
+      "name": "Data analyst",
+      "source": "people",
+      "fields": [
+        "Data analyst"
+      ]
+    },
+    {
+      "identifier": "legal_assignee",
+      "name": "Legal assignee",
+      "source": "people",
+      "fields": [
+        "Legal assignee"
+      ]
+    },
+    {
+      "identifier": "tpm",
+      "name": "TPM",
+      "source": "people",
+      "fields": [
+        "TPM"
+      ]
+    },
+    {
+      "identifier": "teams_needed",
+      "name": "Teams needed",
+      "source": "field",
+      "fields": [
+        "Teams needed"
+      ]
+    },
+    {
+      "identifier": "required_skillsets",
+      "name": "Required skillsets",
+      "source": "field",
+      "fields": [
+        "Required skillsets"
+      ]
+    },
+    {
+      "identifier": "dev_tshirt_size",
+      "name": "Dev t-shirt size",
+      "source": "field",
+      "fields": [
+        "Dev t-shirt size"
+      ]
+    },
+    {
+      "identifier": "design_effort",
+      "name": "Design effort",
+      "description": "0-5",
+      "source": "number",
+      "fields": [
+        "Design effort"
+      ]
+    },
+    {
+      "identifier": "critical_delivery_date",
+      "name": "Critical delivery date",
+      "source": "date",
+      "fields": [
+        "Critical delivery date"
+      ]
+    },
+    {
+      "identifier": "requirements",
+      "name": "Requirements",
+      "description": "Link or reference",
+      "source": "field",
+      "fields": [
+        "Requirements"
+      ]
+    },
+    {
+      "identifier": "requirements_ready",
+      "name": "Requirements ready",
+      "source": "checkbox",
+      "fields": [
+        "Requirements ready"
+      ]
+    },
+    {
+      "identifier": "designs",
+      "name": "Designs",
+      "description": "Link or reference",
+      "source": "field",
+      "fields": [
+        "Designs"
+      ]
+    },
+    {
+      "identifier": "design_status",
+      "name": "Design status",
+      "source": "field",
+      "fields": [
+        "Design status"
+      ]
+    },
+    {
+      "identifier": "rfc",
+      "name": "RFC",
+      "description": "Link or reference",
+      "source": "field",
+      "fields": [
+        "RFC"
+      ]
+    },
+    {
+      "identifier": "rfc_ready",
+      "name": "RFC Ready",
+      "source": "checkbox",
+      "fields": [
+        "RFC Ready"
+      ]
+    },
+    {
+      "identifier": "target_delivery_date",
+      "name": "Target delivery date",
+      "source": "date",
+      "fields": [
+        "Target delivery date"
+      ]
+    },
+    {
+      "identifier": "confidence_in_delivery_date",
+      "name": "Confidence in delivery date",
+      "source": "field",
+      "fields": [
+        "Confidence in delivery date"
+      ]
+    },
+    {
+      "identifier": "linked_issues_count",
+      "name": "Linked issues",
+      "description": "Number of Jira issue links",
+      "source": "issue_link_count"
+    },
+    {
+      "identifier": "start_date",
+      "name": "Start date",
+      "source": "date",
+      "fields": [
+        "Start date"
+      ]
+    },
+    {
+      "identifier": "project_start",
+      "name": "Project start",
+      "source": "date",
+      "fields": [
+        "Project start"
+      ]
+    },
+    {
+      "identifier": "first_learning_date",
+      "name": "First learning date",
+      "source": "date",
+      "fields": [
+        "First learning date"
+      ]
+    },
+    {
+      "identifier": "results_readout",
+      "name": "Results readout",
+      "description": "Link or reference",
+      "source": "field",
+      "fields": [
+        "Results readout"
+      ]
+    }
+  ],
+  "icon": "jira",
+  "aliases": {}
+}

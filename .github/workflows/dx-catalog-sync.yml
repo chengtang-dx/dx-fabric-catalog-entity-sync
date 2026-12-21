@@ -1,0 +1,42 @@
+name: Sync DX catalog entities
+
+on:
+  schedule:
+    # Daily at 03:15 UTC (19:15 PT during PST). Each run creates/updates entities the SQL returns and deletes
+    # managed entities it no longer returns (see README).
+    # Minute is deliberately not :00 -- GitHub delays or drops schedules at the top of the hour under load.
+    - cron: "15 3 * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Log planned changes without calling catalog write APIs"
+        type: boolean
+        default: false
+
+concurrency:
+  group: dx-catalog-entity-sync
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - name: Run sync
+        env:
+          DX_API_TOKEN: ${{ secrets.DX_API_TOKEN }}
+          # Entity types are discovered from specs/<type>.json + sql/<type>.sql; nothing else to configure.
+          DRY_RUN: ${{ inputs.dry_run == true && 'true' || 'false' }}
+        run: npm run sync
